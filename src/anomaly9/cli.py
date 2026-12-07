@@ -350,7 +350,7 @@ def generate_diagnostic_plot(
         ax4.barh(y_pos, check_values, color=colors, alpha=0.7, edgecolor="black", height=0.6)
 
         # Add threshold markers
-        for i, (_val, thresh) in enumerate(zip(check_values, check_thresholds)):
+        for i, (_val, thresh) in enumerate(zip(check_values, check_thresholds, strict=False)):
             if thresh > 0:
                 ax4.axvline(
                     thresh,

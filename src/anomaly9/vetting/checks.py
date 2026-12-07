@@ -536,7 +536,7 @@ def momentum_dump_proximity(
 
     min_gap_dist = float("inf")
     for tt in transit_times:
-        for gs, ge in zip(gap_starts, gap_ends):
+        for gs, ge in zip(gap_starts, gap_ends, strict=False):
             dist = min(abs(tt - gs), abs(tt - ge))
             min_gap_dist = min(min_gap_dist, dist)
 

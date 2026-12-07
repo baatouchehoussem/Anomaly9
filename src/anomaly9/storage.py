@@ -12,8 +12,9 @@ import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Generator
 from pathlib import Path
-from typing import Any, Generator
+from typing import Any
 
 from anomaly9.pipeline import LightCurveData
 from anomaly9.vetting import VettingReport
