@@ -1,10 +1,13 @@
 # Anomaly9
 
 [![CI](https://github.com/baatouchehoussem/Anomaly9/actions/workflows/ci.yml/badge.svg)](https://github.com/baatouchehoussem/Anomaly9/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![v1.0.0](https://img.shields.io/badge/version-1.0.0-brightgreen.svg)](https://github.com/baatouchehoussem/Anomaly9/releases/tag/v1.0.0)
 
 **Production-grade TESS transit detection and astrophysical vetting pipeline.**
+
+[**Live Interactive Demo →**](https://baatouchehoussem.github.io/Anomaly9/) — View a self-contained, dark-mode interactive HTML vetting report for TIC 25155310 (TOI-700).
 
 Anomaly9 ingests multi-sector TESS light curves, detects transit candidates with a dual-engine approach (BLS periodogram + Isolation Forest anomaly scoring), and applies six research-grade vetting checks with physical stellar priors from Gaia DR3 / TIC v9. Results persist to SQLite (WAL mode) and export to CSV/JSON for downstream analysis.
 
@@ -72,7 +75,7 @@ Anomaly9 ingests multi-sector TESS light curves, detects transit candidates with
 | **Persistent Storage** | SQLite WAL mode, thread-safe connections, upsert-on-tic_id, export to CSV/JSON |
 | **Configuration** | TOML (`anomaly9.toml`) with CLI override precedence, `generate_default_toml()` helper |
 | **CLI** | Single-target or batch (`anomaly9-batch`), parallel workers, `--skip-existing`, `--catalog-match` |
-| **Diagnostics** | 5-panel PNG: raw/detrended LC, periodogram, phase-fold, vetting matrix, anomaly scores |
+| **Diagnostics** | 5-panel PNG + **interactive HTML report**: raw/detrended LC, periodogram, phase-fold, vetting matrix, anomaly scores (dark-mode, Plotly.js) |
 
 ---
 
@@ -136,6 +139,30 @@ Panels:
 3. **BLS Periodogram** — SNR vs period, best peak highlighted
 4. **Phase-Folded Transit** — folded at best period with model overplot
 5. **Vetting Matrix** — 6 checks with pass/fail, weighted score, disposition
+
+---
+
+### Interactive HTML Vetting Report (v1.0.0+)
+
+Generate a self-contained, dark-mode interactive HTML report with `--html-report` (single target) or `--html-dir` (batch):
+
+```bash
+# Single target
+anomaly9-detect --target "TIC 25155310" --html-report report.html
+
+# Batch pipeline
+anomaly9-batch --catalog targets.txt --html-dir html_reports/
+```
+
+Features:
+- **Dark-mode** (`#0B1120` Deep Midnight Navy) with modern styling
+- **Interactive Plotly.js charts** — zoom, pan, hover tooltips
+- **6 interactive panels**: Raw vs Detrended LC, Phase-folded Transit, Anomaly Score Timeline, BLS Periodogram
+- **Vetting check details** with pass/fail badges and thresholds
+- **Self-contained** — single HTML file, only Plotly.js CDN dependency
+- **Ready for GitHub Pages** — deploy `docs/index.html` directly
+
+[**Live Demo →**](https://baatouchehoussem.github.io/Anomaly9/)
 
 ---
 
@@ -240,7 +267,7 @@ pytest tests/test_config_and_storage.py -v
 pytest tests/test_vetting.py -v
 ```
 
-**Result:** `127 passed, 0 failed`
+**Result:** `134 passed, 0 failed`
 
 ---
 
@@ -256,6 +283,7 @@ anomaly9/
 │   ├── config.py           # TOML config system
 │   ├── storage.py          # SQLite WAL persistence
 │   ├── catalog.py          # Gaia/TIC/ExoFOP cross-match
+│   ├── html_report.py      # Interactive HTML report generator
 │   └── vetting/
 │       ├── __init__.py
 │       ├── checks.py       # 6 vetting checks

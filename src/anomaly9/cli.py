@@ -656,6 +656,12 @@ def main():
         help="Cache directory for FITS files",
     )
     parser.add_argument(
+        "--html-dir",
+        type=str,
+        default=None,
+        help="Directory to save interactive HTML vetting reports. If provided, generates HTML report for each target.",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Enable verbose logging",
@@ -770,6 +776,9 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     diagnostics_dir.mkdir(parents=True, exist_ok=True)
 
+    # Prepare HTML directory if requested
+    html_dir = Path(args.html_dir) if args.html_dir else None
+
     # Run batch pipeline with config and database
     reports = run_batch_pipeline(
         tic_ids=tic_ids,
@@ -781,6 +790,7 @@ def main():
         rate_limit=config.mast.rate_limit,
         output_dir=output_dir,
         diagnostics_dir=diagnostics_dir,
+        html_dir=html_dir,
     )
 
     # Write outputs (backward compatible)

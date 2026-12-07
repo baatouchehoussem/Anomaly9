@@ -477,6 +477,7 @@ def run_batch_pipeline(
     rate_limit: float = 1.0,
     output_dir: Path | None = None,
     diagnostics_dir: Path | None = None,
+    html_dir: Path | None = None,
 ) -> list[VettingReport]:
     """
     Run the full pipeline on multiple targets with config and database integration.
@@ -501,6 +502,8 @@ def run_batch_pipeline(
         Output directory for results.
     diagnostics_dir : Path, optional
         Directory for diagnostic plots.
+    html_dir : Path, optional
+        Directory for interactive HTML vetting reports.
 
     Returns
     -------
@@ -509,6 +512,7 @@ def run_batch_pipeline(
     """
     from anomaly9.catalog import get_stellar_density, get_stellar_radius, is_known_fp
     from anomaly9.detector import run_dual_detector
+    from anomaly9.html_report import generate_html_report
     from anomaly9.vetting import vet_candidate
 
     if output_dir is None:
@@ -518,6 +522,9 @@ def run_batch_pipeline(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     diagnostics_dir.mkdir(parents=True, exist_ok=True)
+    if html_dir is not None:
+        html_dir = Path(html_dir)
+        html_dir.mkdir(parents=True, exist_ok=True)
 
     # Filter out already processed targets if requested
     if skip_existing:
@@ -614,6 +621,16 @@ def run_batch_pipeline(
 
             # Persist to database
             db.upsert_candidate(vetting_report, lc_data, run_id)
+
+            # Generate HTML report if requested
+            if html_dir is not None:
+                safe_tic_id = sanitize_filename(tic_id)
+                html_path = html_dir / f"{safe_tic_id}_vetting_report.html"
+                try:
+                    generate_html_report(lc_data, report, vetting_report, html_path)
+                    logger.info("Generated HTML vetting report for %s at %s", tic_id, html_path)
+                except Exception as e:
+                    logger.warning("Failed to generate HTML report for %s: %s", tic_id, e)
 
             return vetting_report
 

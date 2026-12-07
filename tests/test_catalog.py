@@ -226,8 +226,10 @@ class TestQueryGaia:
     def test_query_gaia_dr3_by_coords_success(self):
         """Test successful Gaia cone search."""
         _clear_global_catalog_cache()
-        with patch("anomaly9.catalog.Gaia") as mock_gaia, patch("anomaly9.catalog.SkyCoord"), patch(
-            "anomaly9.catalog.u"
+        with (
+            patch("anomaly9.catalog.Gaia") as mock_gaia,
+            patch("anomaly9.catalog.SkyCoord"),
+            patch("anomaly9.catalog.u"),
         ):
             mock_gaia.ROW_LIMIT = 1
             mock_gaia.TIMEOUT = 10
@@ -252,8 +254,10 @@ class TestQueryGaia:
     def test_query_gaia_dr3_by_coords_no_results(self):
         """Test Gaia cone search with no results."""
         _clear_global_catalog_cache()
-        with patch("anomaly9.catalog.Gaia") as mock_gaia, patch("anomaly9.catalog.SkyCoord"), patch(
-            "anomaly9.catalog.u"
+        with (
+            patch("anomaly9.catalog.Gaia") as mock_gaia,
+            patch("anomaly9.catalog.SkyCoord"),
+            patch("anomaly9.catalog.u"),
         ):
             mock_gaia.ROW_LIMIT = 1
             mock_gaia.TIMEOUT = 10

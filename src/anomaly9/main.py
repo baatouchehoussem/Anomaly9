@@ -1,6 +1,6 @@
 """
 Anomaly9 CLI & Diagnostic Plotter
-==================================
+=================================
 CLI entry point for Anomaly9 Phase 1. Orchestrates the MAST data pipeline,
 runs the dual-core detector (BLS + Isolation Forest), prints structured
 astrophysical metrics, and saves a publication-grade 3-panel diagnostic PNG.
@@ -20,7 +20,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from anomaly9.detector import DetectionReport, run_dual_detector
+from anomaly9.html_report import generate_html_report
 from anomaly9.pipeline import LightCurveData, ingest_mast_lightcurve
+from anomaly9.vetting import VettingReport, vet_candidate
 
 logger = logging.getLogger("anomaly9")
 
@@ -198,6 +200,12 @@ def main():
         action="store_true",
         help="Enable verbose debug logging.",
     )
+    parser.add_argument(
+        "--html-report",
+        type=str,
+        default=None,
+        help="Path to save the interactive HTML vetting report. If provided, runs full vetting pipeline.",
+    )
 
     args = parser.parse_args()
     setup_logging(args.verbose)
@@ -222,6 +230,50 @@ def main():
 
         out_path = Path(args.output).resolve()
         generate_diagnostic_plot(data, report, out_path)
+
+        # Generate HTML vetting report if requested
+        if args.html_report:
+            logger.info("Running vetting pipeline for HTML report...")
+            bls = report.bls_best
+            if bls is None:
+                logger.warning(
+                    "No BLS detection available, generating HTML report with limited vetting"
+                )
+                vet_report = VettingReport(
+                    tic_id=data.target,
+                    sector=str(data.metadata.get("sector", "unknown")),
+                    disposition="FALSE_POSITIVE",
+                    confidence_score=0.0,
+                    vetting_flags=["NO_BLS_DETECTION"],
+                    metrics={
+                        "period_d": 0.0,
+                        "t0_bjd": 0.0,
+                        "duration_d": 0.0,
+                        "depth_ppm": 0.0,
+                        "snr": 0.0,
+                    },
+                    check_details=[],
+                )
+            else:
+                stellar_density = data.metadata.get("stellar_density_gcc")
+                stellar_radius = data.metadata.get("stellar_radius_rsun")
+                vet_report = vet_candidate(
+                    tic_id=data.target,
+                    sector=str(data.metadata.get("sector", "unknown")),
+                    time=data.time,
+                    flux=data.flux,
+                    period=bls.period_d,
+                    t0=bls.t0_bjd,
+                    duration=bls.duration_d,
+                    depth_ppm=bls.depth_ppm,
+                    snr=bls.snr,
+                    stellar_radius_rsun=stellar_radius,
+                    stellar_density_gcc=stellar_density,
+                )
+
+            html_path = Path(args.html_report).resolve()
+            generate_html_report(data, report, vet_report, html_path)
+            logger.info("Generated interactive HTML vetting report at %s", html_path)
 
     except Exception as e:
         logger.exception("Anomaly9 pipeline failed: %s", e)
