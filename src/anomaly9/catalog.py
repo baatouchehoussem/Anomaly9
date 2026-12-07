@@ -7,14 +7,12 @@ Implements local caching with TTL to avoid repeated network calls.
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import pickle
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import numpy as np
 import requests
@@ -31,8 +29,8 @@ except ImportError:
     Gaia = None
 
 try:
-    from astropy.coordinates import SkyCoord
     import astropy.units as u
+    from astropy.coordinates import SkyCoord
 except ImportError:
     SkyCoord = None
     u = None
@@ -47,50 +45,58 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 # Solar density in g/cm3
 SOLAR_DENSITY_GCC = 1.408
 
+
 @dataclass
 class StellarMetadata:
     """Stellar metadata from TIC and/or Gaia DR3."""
+
     tic_id: str
-    gaia_dr3_id: Optional[int] = None
-    radius_solar: Optional[float] = None
-    mass_solar: Optional[float] = None
-    teff_k: Optional[float] = None
-    logg: Optional[float] = None
-    ruwe: Optional[float] = None
-    stellar_density_gcc: Optional[float] = None
+    gaia_dr3_id: int | None = None
+    radius_solar: float | None = None
+    mass_solar: float | None = None
+    teff_k: float | None = None
+    logg: float | None = None
+    ruwe: float | None = None
+    stellar_density_gcc: float | None = None
     source: str = "TIC"
 
     def __post_init__(self):
         if self.mass_solar is not None and self.radius_solar is not None and self.radius_solar > 0:
-            self.stellar_density_gcc = (self.mass_solar / (self.radius_solar ** 3)) * SOLAR_DENSITY_GCC
+            self.stellar_density_gcc = (
+                self.mass_solar / (self.radius_solar**3)
+            ) * SOLAR_DENSITY_GCC
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "StellarMetadata":
+    def from_dict(cls, data: dict[str, Any]) -> StellarMetadata:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+
 
 @dataclass
 class ExofopDisposition:
     """ExoFOP-TESS disposition for a TIC."""
+
     tic_id: str
-    toi: Optional[str] = None
-    tfopwg_disp: Optional[str] = None
+    toi: str | None = None
+    tfopwg_disp: str | None = None
     is_known_fp: bool = False
     is_known_planet: bool = False
     notes: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "ExofopDisposition":
+    def from_dict(cls, data: dict[str, Any]) -> ExofopDisposition:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+
 
 class CatalogCache:
     """File-based cache with TTL for catalog queries."""
-    def __init__(self, cache_dir: Optional[Path] = None, ttl_days: int = DEFAULT_TTL_DAYS):
+
+    def __init__(self, cache_dir: Path | None = None, ttl_days: int = DEFAULT_TTL_DAYS):
         self.cache_dir = cache_dir or DEFAULT_CACHE_DIR
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.ttl_seconds = ttl_days * 86400
@@ -99,7 +105,7 @@ class CatalogCache:
         safe_id = tic_id.replace(" ", "_").replace("/", "_")
         return self.cache_dir / f"{source}_{safe_id}.pkl"
 
-    def get(self, source: str, tic_id: str) -> Optional[Any]:
+    def get(self, source: str, tic_id: str) -> Any | None:
         """Retrieve cached data if not expired."""
         cache_path = self._get_cache_path(source, tic_id)
         if not cache_path.exists():
@@ -126,8 +132,10 @@ class CatalogCache:
         except Exception as e:
             logger.warning("Failed to write cache for %s %s: %s", source, tic_id, e)
 
+
 # Global cache instance
 _cache = CatalogCache()
+
 
 def _normalize_tic_id(tic_id: str) -> str:
     """Normalize TIC ID to numeric string."""
@@ -135,7 +143,10 @@ def _normalize_tic_id(tic_id: str) -> str:
         return tic_id.split()[-1]
     return tic_id
 
-def query_tic_v9(tic_id: str, cache: Optional[CatalogCache] = None, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Optional[StellarMetadata]:
+
+def query_tic_v9(
+    tic_id: str, cache: CatalogCache | None = None, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> StellarMetadata | None:
     """Query TIC v9 catalog via Vizier for stellar parameters.
     Parameters
     ----------
@@ -151,7 +162,7 @@ def query_tic_v9(tic_id: str, cache: Optional[CatalogCache] = None, timeout: flo
     if Vizier is None:
         logger.warning("astroquery.vizier not available for TIC query")
         return None
-    
+
     cache = cache or _cache
     norm_id = _normalize_tic_id(tic_id)
     cached = cache.get("tic", norm_id)
@@ -178,7 +189,9 @@ def query_tic_v9(tic_id: str, cache: Optional[CatalogCache] = None, timeout: flo
         if "mass" in table.colnames and row["mass"] is not np.ma.masked:
             metadata.mass_solar = float(row["mass"])
         if metadata.mass_solar is not None and metadata.radius_solar is not None:
-            metadata.stellar_density_gcc = (metadata.mass_solar / (metadata.radius_solar ** 3)) * SOLAR_DENSITY_GCC
+            metadata.stellar_density_gcc = (
+                metadata.mass_solar / (metadata.radius_solar**3)
+            ) * SOLAR_DENSITY_GCC
         logger.info("TIC v9 query successful for TIC %s", norm_id)
         cache.set("tic", norm_id, metadata)
         return metadata
@@ -186,7 +199,10 @@ def query_tic_v9(tic_id: str, cache: Optional[CatalogCache] = None, timeout: flo
         logger.warning("TIC v9 query failed for %s: %s", norm_id, e)
         return None
 
-def query_gaia_dr3(tic_id: str, cache: Optional[CatalogCache] = None, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Optional[StellarMetadata]:
+
+def query_gaia_dr3(
+    tic_id: str, cache: CatalogCache | None = None, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> StellarMetadata | None:
     """Query Gaia DR3 via astroquery for stellar parameters.
     Uses TIC-to-Gaia cross-match via Vizier first, then queries Gaia.
     Parameters
@@ -203,7 +219,7 @@ def query_gaia_dr3(tic_id: str, cache: Optional[CatalogCache] = None, timeout: f
     if Vizier is None or Gaia is None:
         logger.warning("astroquery not available for Gaia query")
         return None
-    
+
     cache = cache or _cache
     norm_id = _normalize_tic_id(tic_id)
     cached = cache.get("gaia", norm_id)
@@ -244,7 +260,9 @@ def query_gaia_dr3(tic_id: str, cache: Optional[CatalogCache] = None, timeout: f
         if "ruwe" in result_table.colnames and row["ruwe"] is not np.ma.masked:
             metadata.ruwe = float(row["ruwe"])
         if metadata.mass_solar is not None and metadata.radius_solar is not None:
-            metadata.stellar_density_gcc = (metadata.mass_solar / (metadata.radius_solar ** 3)) * SOLAR_DENSITY_GCC
+            metadata.stellar_density_gcc = (
+                metadata.mass_solar / (metadata.radius_solar**3)
+            ) * SOLAR_DENSITY_GCC
         logger.info("Gaia DR3 query successful for TIC %s (Gaia %s)", norm_id, gaia_id)
         cache.set("gaia", norm_id, metadata)
         return metadata
@@ -253,7 +271,13 @@ def query_gaia_dr3(tic_id: str, cache: Optional[CatalogCache] = None, timeout: f
         return None
 
 
-def query_gaia_dr3_by_coords(ra: float, dec: float, radius_arcsec: float = 2.0, cache: Optional[CatalogCache] = None, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Optional[StellarMetadata]:
+def query_gaia_dr3_by_coords(
+    ra: float,
+    dec: float,
+    radius_arcsec: float = 2.0,
+    cache: CatalogCache | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> StellarMetadata | None:
     """Query Gaia DR3 by sky coordinates (cone search).
     Parameters
     ----------
@@ -273,7 +297,7 @@ def query_gaia_dr3_by_coords(ra: float, dec: float, radius_arcsec: float = 2.0, 
     if Gaia is None or SkyCoord is None or u is None:
         logger.warning("astroquery or astropy not available for Gaia cone search")
         return None
-    
+
     cache = cache or _cache
     cache_key = f"cone_{ra:.6f}_{dec:.6f}_{radius_arcsec}"
     cached = cache.get("gaia", cache_key)
@@ -288,7 +312,11 @@ def query_gaia_dr3_by_coords(ra: float, dec: float, radius_arcsec: float = 2.0, 
         if len(result) > 0:
             row = result[0]
             gaia_id = int(row["source_id"]) if row["source_id"] is not np.ma.masked else None
-            ruwe = float(row["ruwe"]) if "ruwe" in result.colnames and row["ruwe"] is not np.ma.masked else None
+            ruwe = (
+                float(row["ruwe"])
+                if "ruwe" in result.colnames and row["ruwe"] is not np.ma.masked
+                else None
+            )
             metadata = StellarMetadata(tic_id="", gaia_dr3_id=gaia_id, ruwe=ruwe, source="Gaia")
             cache.set("gaia", cache_key, metadata)
             logger.info("Gaia DR3 cone search successful at RA=%.6f, Dec=%.6f", ra, dec)
@@ -299,7 +327,9 @@ def query_gaia_dr3_by_coords(ra: float, dec: float, radius_arcsec: float = 2.0, 
         return None
 
 
-def query_exofop_tess(tic_id: str, cache: Optional[CatalogCache] = None, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Optional[ExofopDisposition]:
+def query_exofop_tess(
+    tic_id: str, cache: CatalogCache | None = None, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> ExofopDisposition | None:
     """Query ExoFOP-TESS for known TOI and disposition.
     Parameters
     ----------
@@ -330,15 +360,30 @@ def query_exofop_tess(tic_id: str, cache: Optional[CatalogCache] = None, timeout
         tfopwg_disp = row.get("tfopwg_disp", "")
         is_known_fp = tfopwg_disp in ("FP", "EB", "FA", "BLEND", "CP")
         is_known_planet = tfopwg_disp in ("CP", "KP", "PC")
-        disposition = ExofopDisposition(tic_id=f"TIC {norm_id}", toi=str(row.get("toi", "")) if row.get("toi") else None, tfopwg_disp=tfopwg_disp if tfopwg_disp else None, is_known_fp=is_known_fp, is_known_planet=is_known_planet, notes=row.get("comments", "") if row.get("comments") else "")
-        logger.info("ExoFOP query successful for TIC %s: TOI=%s, disp=%s", norm_id, disposition.toi, disposition.tfopwg_disp)
+        disposition = ExofopDisposition(
+            tic_id=f"TIC {norm_id}",
+            toi=str(row.get("toi", "")) if row.get("toi") else None,
+            tfopwg_disp=tfopwg_disp if tfopwg_disp else None,
+            is_known_fp=is_known_fp,
+            is_known_planet=is_known_planet,
+            notes=row.get("comments", "") if row.get("comments") else "",
+        )
+        logger.info(
+            "ExoFOP query successful for TIC %s: TOI=%s, disp=%s",
+            norm_id,
+            disposition.toi,
+            disposition.tfopwg_disp,
+        )
         cache.set("exofop", norm_id, disposition)
         return disposition
     except Exception as e:
         logger.warning("ExoFOP query failed for %s: %s", norm_id, e)
         return None
 
-def merge_stellar_metadata(tic_meta: Optional[StellarMetadata], gaia_meta: Optional[StellarMetadata]) -> Optional[StellarMetadata]:
+
+def merge_stellar_metadata(
+    tic_meta: StellarMetadata | None, gaia_meta: StellarMetadata | None
+) -> StellarMetadata | None:
     """Merge TIC and Gaia metadata, preferring Gaia for physical parameters."""
     if tic_meta is None and gaia_meta is None:
         return None
@@ -348,14 +393,38 @@ def merge_stellar_metadata(tic_meta: Optional[StellarMetadata], gaia_meta: Optio
     if gaia_meta is None:
         tic_meta.source = "TIC"
         return tic_meta
-    merged = StellarMetadata(tic_id=tic_meta.tic_id, gaia_dr3_id=gaia_meta.gaia_dr3_id, radius_solar=gaia_meta.radius_solar or tic_meta.radius_solar, mass_solar=gaia_meta.mass_solar or tic_meta.mass_solar, teff_k=gaia_meta.teff_k or tic_meta.teff_k, logg=gaia_meta.logg or tic_meta.logg, ruwe=gaia_meta.ruwe, source="TIC+Gaia")
-    if merged.mass_solar is not None and merged.radius_solar is not None and merged.radius_solar > 0:
-        merged.stellar_density_gcc = (merged.mass_solar / (merged.radius_solar ** 3)) * SOLAR_DENSITY_GCC
+    merged = StellarMetadata(
+        tic_id=tic_meta.tic_id,
+        gaia_dr3_id=gaia_meta.gaia_dr3_id,
+        radius_solar=gaia_meta.radius_solar or tic_meta.radius_solar,
+        mass_solar=gaia_meta.mass_solar or tic_meta.mass_solar,
+        teff_k=gaia_meta.teff_k or tic_meta.teff_k,
+        logg=gaia_meta.logg or tic_meta.logg,
+        ruwe=gaia_meta.ruwe,
+        source="TIC+Gaia",
+    )
+    if (
+        merged.mass_solar is not None
+        and merged.radius_solar is not None
+        and merged.radius_solar > 0
+    ):
+        merged.stellar_density_gcc = (
+            merged.mass_solar / (merged.radius_solar**3)
+        ) * SOLAR_DENSITY_GCC
     elif tic_meta.stellar_density_gcc is not None:
         merged.stellar_density_gcc = tic_meta.stellar_density_gcc
     return merged
 
-def enrich_with_catalogs(lc_data, enable_gaia: bool = True, enable_tic: bool = True, enable_exofop: bool = True, cache_dir: Optional[Path] = None, ttl_days: int = DEFAULT_TTL_DAYS, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+
+def enrich_with_catalogs(
+    lc_data,
+    enable_gaia: bool = True,
+    enable_tic: bool = True,
+    enable_exofop: bool = True,
+    cache_dir: Path | None = None,
+    ttl_days: int = DEFAULT_TTL_DAYS,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> None:
     """Enrich LightCurveData metadata with catalog cross-match results.
     Modifies lc_data.metadata in-place with:
     - stellar_metadata: StellarMetadata object
@@ -413,7 +482,8 @@ def enrich_with_catalogs(lc_data, enable_gaia: bool = True, enable_tic: bool = T
 # Helper functions for accessing catalog metadata
 # --------------------------------------------------------------------------
 
-def get_stellar_density(lc_data) -> Optional[float]:
+
+def get_stellar_density(lc_data) -> float | None:
     """Get stellar density [g/cm³] from LightCurveData metadata."""
     meta = lc_data.metadata.get("stellar_metadata")
     if meta is None:
@@ -425,7 +495,7 @@ def get_stellar_density(lc_data) -> Optional[float]:
     return None
 
 
-def get_stellar_radius(lc_data) -> Optional[float]:
+def get_stellar_radius(lc_data) -> float | None:
     """Get stellar radius [R_sun] from metadata."""
     meta = lc_data.metadata.get("stellar_metadata")
     if meta is None:
@@ -437,7 +507,7 @@ def get_stellar_radius(lc_data) -> Optional[float]:
     return None
 
 
-def get_ruwe(lc_data) -> Optional[float]:
+def get_ruwe(lc_data) -> float | None:
     """Get Gaia RUWE from metadata."""
     meta = lc_data.metadata.get("stellar_metadata")
     if meta is None:
@@ -473,7 +543,7 @@ def is_known_planet(lc_data) -> bool:
     return False
 
 
-def get_exofop_disposition(lc_data) -> Optional[str]:
+def get_exofop_disposition(lc_data) -> str | None:
     """Get TFOPWG disposition string from ExoFOP."""
     disp = lc_data.metadata.get("exofop_disposition")
     if disp is None:

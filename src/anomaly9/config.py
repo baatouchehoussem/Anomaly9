@@ -9,11 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 try:
     import tomllib
@@ -27,9 +25,11 @@ logger = logging.getLogger("anomaly9.config")
 # Configuration Dataclasses
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class MastConfig:
     """MAST ingestion configuration."""
+
     rate_limit: float = 1.0
     cloud_dataset: bool = True
     timeout: int = 300
@@ -39,6 +39,7 @@ class MastConfig:
 @dataclass
 class DetectorConfig:
     """Dual detector configuration."""
+
     period_min: float = 0.5
     period_max: float = 10.0
     period_step: float = 0.002
@@ -50,6 +51,7 @@ class DetectorConfig:
 @dataclass
 class VettingConfig:
     """Astrophysical vetting thresholds."""
+
     snr_threshold: float = 7.0
     odd_even_threshold: float = 0.3
     spnr_threshold: float = 7.0
@@ -63,17 +65,19 @@ class VettingConfig:
 @dataclass
 class CatalogConfig:
     """External catalog cross-match configuration."""
+
     enable_gaia: bool = True
     enable_tic: bool = True
     enable_exofop: bool = True
     cache_ttl_days: int = 30
-    cache_dir: Optional[str] = None
+    cache_dir: str | None = None
     timeout_seconds: float = 10.0
 
 
 @dataclass
 class OutputConfig:
     """Output and diagnostics configuration."""
+
     output_dir: str = "output"
     diagnostics_dir: str = "diagnostics"
     cache_dir: str = "data/cache"
@@ -84,6 +88,7 @@ class OutputConfig:
 @dataclass
 class DatabaseConfig:
     """SQLite database configuration."""
+
     url: str = "sqlite:///candidates.db"
     wal_mode: bool = True
     busy_timeout: int = 30000
@@ -92,13 +97,14 @@ class DatabaseConfig:
 @dataclass
 class Anomaly9Config:
     """Top-level Anomaly9 configuration."""
+
     mast: MastConfig = field(default_factory=MastConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
     vetting: VettingConfig = field(default_factory=VettingConfig)
     catalog: CatalogConfig = field(default_factory=CatalogConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
-    
+
     # Internal: computed config hash for run tracking
     _config_hash: str = field(default="", repr=False)
 
@@ -114,7 +120,11 @@ class Anomaly9Config:
             "detector": asdict(self.detector),
             "vetting": asdict(self.vetting),
             "catalog": {k: v for k, v in asdict(self.catalog).items() if k != "cache_dir"},
-            "output": {k: v for k, v in asdict(self.output).items() if k not in ("output_dir", "diagnostics_dir", "cache_dir")},
+            "output": {
+                k: v
+                for k, v in asdict(self.output).items()
+                if k not in ("output_dir", "diagnostics_dir", "cache_dir")
+            },
             "database": {k: v for k, v in asdict(self.database).items() if k != "url"},
         }
         serialized = json.dumps(config_dict, sort_keys=True)
@@ -125,7 +135,7 @@ class Anomaly9Config:
         """Return the configuration hash (computed on demand)."""
         return self.compute_hash()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary."""
         return {
             "mast": asdict(self.mast),
@@ -137,7 +147,7 @@ class Anomaly9Config:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Anomaly9Config":
+    def from_dict(cls, data: dict[str, Any]) -> Anomaly9Config:
         """Create config from dictionary (e.g., parsed TOML)."""
         return cls(
             mast=MastConfig(**data.get("mast", {})),
@@ -161,24 +171,24 @@ DEFAULT_CONFIG_PATHS = [
 
 
 def load_config(
-    config_path: Optional[Union[str, Path]] = None,
-    cli_overrides: Optional[Dict[str, Any]] = None,
+    config_path: str | Path | None = None,
+    cli_overrides: dict[str, Any] | None = None,
 ) -> Anomaly9Config:
     """
     Load configuration from TOML file with CLI overrides.
-    
+
     Priority (highest to lowest):
     1. CLI overrides (cli_overrides dict)
     2. TOML file (config_path or discovered default)
     3. Built-in defaults
-    
+
     Parameters
     ----------
     config_path : Path, optional
         Explicit path to TOML config file. If None, searches default locations.
     cli_overrides : dict, optional
         Flattened CLI arguments to override config (e.g., {"detector.period_min": 1.0}).
-    
+
     Returns
     -------
     Anomaly9Config
@@ -186,7 +196,7 @@ def load_config(
     """
     # Start with defaults
     config_data = {}
-    
+
     # Load TOML file if found
     toml_path = None
     if config_path:
@@ -198,14 +208,14 @@ def load_config(
             if path.exists():
                 toml_path = path
                 break
-    
+
     if toml_path:
         logger.info("Loading configuration from %s", toml_path)
         with open(toml_path, "rb") as f:
             config_data = tomllib.load(f)
     else:
         logger.info("No config file found; using defaults")
-    
+
     # Apply CLI overrides (flattened dict with dot notation)
     if cli_overrides:
         for key, value in cli_overrides.items():
@@ -219,23 +229,23 @@ def load_config(
             if section not in config_data:
                 config_data[section] = {}
             config_data[section][param] = value
-    
+
     return Anomaly9Config.from_dict(config_data)
 
 
-def generate_default_toml(output_path: Union[str, Path]) -> None:
+def generate_default_toml(output_path: str | Path) -> None:
     """
     Generate a default anomaly9.toml configuration file.
-    
+
     Parameters
     ----------
     output_path : Path
         Where to write the default config file.
     """
-    config = Anomaly9Config()
+    Anomaly9Config()
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    
+
     # Generate TOML with comments
     toml_content = """# Anomaly9 Configuration
 # ======================
@@ -315,10 +325,10 @@ wal_mode = true
 # Busy timeout in milliseconds
 busy_timeout = 30000
 """
-    
+
     with open(output_path, "w") as f:
         f.write(toml_content)
-    
+
     logger.info("Generated default config at %s", output_path)
 
 
@@ -326,7 +336,8 @@ busy_timeout = 30000
 # Convenience: Configuration for Pipeline Functions
 # --------------------------------------------------------------------------
 
-def config_to_pipeline_kwargs(config: Anomaly9Config) -> Dict[str, Any]:
+
+def config_to_pipeline_kwargs(config: Anomaly9Config) -> dict[str, Any]:
     """Extract pipeline-relevant parameters from config."""
     return {
         "period_min": config.detector.period_min,
@@ -343,7 +354,7 @@ def config_to_pipeline_kwargs(config: Anomaly9Config) -> Dict[str, Any]:
     }
 
 
-def config_to_vetting_kwargs(config: Anomaly9Config) -> Dict[str, Any]:
+def config_to_vetting_kwargs(config: Anomaly9Config) -> dict[str, Any]:
     """Extract vetting-relevant parameters from config."""
     return {
         "snr_threshold": config.vetting.snr_threshold,

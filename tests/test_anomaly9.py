@@ -3,10 +3,12 @@ Unit tests for Anomaly9 Phase 1 engine components.
 """
 
 import numpy as np
-import pytest
 
-from anomaly9.pipeline import clean_lightcurve, detrend_lightcurve, LightCurveData
-from anomaly9.detector import sliding_zscore, run_isolation_forest, cluster_anomalies, run_dual_detector
+from anomaly9.detector import (
+    run_dual_detector,
+    sliding_zscore,
+)
+from anomaly9.pipeline import LightCurveData, clean_lightcurve, detrend_lightcurve
 
 
 def test_clean_lightcurve():
@@ -50,7 +52,6 @@ def test_detector_pipeline():
     # Synthetic light curve with a periodic transit signal
     n = 300
     time = np.linspace(0, 6, n)
-    period = 1.5
     flux = np.ones(n)
     # inject transits at t = 1.5, 3.0, 4.5
     for epoch in [1.5, 3.0, 4.5]:

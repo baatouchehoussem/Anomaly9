@@ -8,8 +8,8 @@ with disposition and confidence scoring.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field, asdict
-from typing import List, Dict, Optional, Any
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -22,7 +22,7 @@ logger = logging.getLogger("anomaly9.vetting.scorer")
 class VettingReport:
     """
     Structured vetting report for a candidate signal.
-    
+
     Attributes
     ----------
     tic_id : str
@@ -40,17 +40,19 @@ class VettingReport:
     check_details : List[Dict]
         Detailed results from each vetting check
     """
+
     tic_id: str
     sector: str
     disposition: str
     confidence_score: float
-    vetting_flags: List[str] = field(default_factory=list)
-    metrics: Dict[str, float] = field(default_factory=dict)
-    check_details: List[Dict[str, Any]] = field(default_factory=list)
+    vetting_flags: list[str] = field(default_factory=list)
+    metrics: dict[str, float] = field(default_factory=dict)
+    check_details: list[dict[str, Any]] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         d = asdict(self)
+
         # Convert numpy types to Python native types for JSON serialization
         def convert(obj):
             if isinstance(obj, dict):
@@ -64,6 +66,7 @@ class VettingReport:
             elif isinstance(obj, np.ndarray):
                 return obj.tolist()
             return obj
+
         return convert(d)
 
     @classmethod
@@ -76,11 +79,11 @@ class VettingReport:
         duration: float,
         depth_ppm: float,
         snr: float,
-        check_results: List[VettingCheckResult],
-    ) -> "VettingReport":
+        check_results: list[VettingCheckResult],
+    ) -> VettingReport:
         """
         Create a VettingReport from vetting check results.
-        
+
         Parameters
         ----------
         tic_id : str
@@ -99,7 +102,7 @@ class VettingReport:
             BLS signal-to-noise ratio
         check_results : List[VettingCheckResult]
             Results from all vetting checks
-            
+
         Returns
         -------
         VettingReport
@@ -109,7 +112,7 @@ class VettingReport:
         flags = []
         metrics = {}
         check_details = []
-        
+
         for check in check_results:
             check_dict = {
                 "name": check.name,
@@ -120,7 +123,7 @@ class VettingReport:
             }
             check_details.append(check_dict)
             metrics[check.name] = check.value
-            
+
             if not check.passed:
                 # Map check names to standard flag names
                 flag_map = {
@@ -134,22 +137,24 @@ class VettingReport:
                 flag = flag_map.get(check.name, check.name.upper())
                 if flag not in flags:
                     flags.append(flag)
-        
+
         # Compute confidence score
         confidence = compute_confidence_score(check_results, snr, depth_ppm, period, duration)
-        
+
         # Determine disposition
         disposition = determine_disposition(flags, confidence, check_results)
-        
+
         # Add core metrics
-        metrics.update({
-            "period_d": period,
-            "t0_bjd": t0,
-            "duration_d": duration,
-            "depth_ppm": depth_ppm,
-            "snr": snr,
-        })
-        
+        metrics.update(
+            {
+                "period_d": period,
+                "t0_bjd": t0,
+                "duration_d": duration,
+                "depth_ppm": depth_ppm,
+                "snr": snr,
+            }
+        )
+
         return cls(
             tic_id=tic_id,
             sector=sector,
@@ -162,7 +167,7 @@ class VettingReport:
 
 
 def compute_confidence_score(
-    check_results: List[VettingCheckResult],
+    check_results: list[VettingCheckResult],
     snr: float,
     depth_ppm: float,
     period: float,
@@ -170,7 +175,7 @@ def compute_confidence_score(
 ) -> float:
     """
     Compute overall confidence score (0.0-1.0).
-    
+
     Factors (recalibrated for high-SPNR planetary transits):
     - Fraction of passed checks (weighted by importance)
     - BLS SNR (capped at 30, scaled to 0-1)
@@ -182,7 +187,7 @@ def compute_confidence_score(
     """
     if not check_results:
         return 0.0
-    
+
     # --- Identify key checks ---
     check_map = {c.name: c for c in check_results}
     spnr_check = check_map.get("signal_to_pink_noise")
@@ -190,10 +195,10 @@ def compute_confidence_score(
     secondary_check = check_map.get("secondary_eclipse")
     duration_check = check_map.get("duration_period_consistency")
     shape_check = check_map.get("transit_shape_boxiness")
-    momentum_check = check_map.get("momentum_dump_proximity")
-    
+    check_map.get("momentum_dump_proximity")
+
     spnr = spnr_check.value if spnr_check else 0.0
-    
+
     # --- Base confidence from passed checks (weighted by importance) ---
     # Critical checks (high weight): odd_even, secondary_eclipse, duration_period
     # Important checks (medium weight): transit_shape_boxiness, signal_to_pink_noise
@@ -206,7 +211,7 @@ def compute_confidence_score(
         "signal_to_pink_noise": 0.10,
         "momentum_dump_proximity": 0.10,
     }
-    
+
     check_score = 0.0
     total_weight = 0.0
     for check in check_results:
@@ -215,10 +220,10 @@ def compute_confidence_score(
             check_score += w
         total_weight += w
     check_score = check_score / total_weight if total_weight > 0 else 0.0
-    
+
     # --- SNR contribution (capped at 30, scaled to 0-1) ---
     snr_score = min(snr / 30.0, 1.0) if snr > 0 else 0.0
-    
+
     # --- SPNR contribution (STRONG weight for high SPNR) ---
     # SPNR > 15 is excellent, 10-15 good, 7-10 marginal, <7 poor
     if spnr >= 15:
@@ -229,7 +234,7 @@ def compute_confidence_score(
         spnr_score = 0.5 + 0.3 * (spnr - 7) / 3  # 0.5 to 0.8
     else:
         spnr_score = 0.5 * spnr / 7  # 0 to 0.5
-    
+
     # --- Depth significance ---
     # Typical exoplanet depths: 100-5000 ppm. Jupiter ~10000 ppm.
     # Score peaks around 1000-5000 ppm
@@ -245,7 +250,7 @@ def compute_confidence_score(
         depth_score = 0.8  # Very deep, could be EB
     else:
         depth_score = 0.3  # Too deep for typical planet
-    
+
     # --- Period plausibility ---
     # Hot Jupiters: 0.5-10 days, Warm: 10-100, Earth-like: >100 (but hard to detect)
     if 0.5 <= period <= 50:
@@ -256,7 +261,7 @@ def compute_confidence_score(
         period_score = 0.7
     else:
         period_score = 0.4
-    
+
     # --- Duration consistency ---
     dur_per = duration / period if period > 0 else 0
     if 0.005 <= dur_per <= 0.05:
@@ -267,7 +272,7 @@ def compute_confidence_score(
         duration_score = 0.7
     else:
         duration_score = 0.4
-    
+
     # --- Weighted combination ---
     # Key: SPNR and check_score are the primary drivers
     weights = {
@@ -278,20 +283,20 @@ def compute_confidence_score(
         "period": 0.08,
         "duration": 0.07,
     }
-    
+
     confidence = (
-        weights["checks"] * check_score +
-        weights["spnr"] * spnr_score +
-        weights["snr"] * snr_score +
-        weights["depth"] * depth_score +
-        weights["period"] * period_score +
-        weights["duration"] * duration_score
+        weights["checks"] * check_score
+        + weights["spnr"] * spnr_score
+        + weights["snr"] * snr_score
+        + weights["depth"] * depth_score
+        + weights["period"] * period_score
+        + weights["duration"] * duration_score
     )
-    
+
     # --- Penalties for specific failure modes ---
     # Only penalize for genuine astrophysical false positive indicators
     # NOT for instrumental artifacts (momentum dump proximity is advisory)
-    
+
     critical_failures = 0
     if odd_even_check and not odd_even_check.passed:
         critical_failures += 1
@@ -301,35 +306,40 @@ def compute_confidence_score(
         critical_failures += 1
     if shape_check and not shape_check.passed:
         critical_failures += 1
-    
+
     # Apply penalty only for astrophysical false positives
     if critical_failures >= 2:
         confidence *= 0.3
     elif critical_failures == 1:
         confidence *= 0.6
-    
+
     # --- Bonus for high-confidence planetary signatures ---
     # High SPNR + clean critical checks = strong planetary candidate
-    clean_critical = (odd_even_check and odd_even_check.passed and
-                      secondary_check and secondary_check.passed and
-                      duration_check and duration_check.passed)
-    
+    clean_critical = (
+        odd_even_check
+        and odd_even_check.passed
+        and secondary_check
+        and secondary_check.passed
+        and duration_check
+        and duration_check.passed
+    )
+
     if clean_critical and spnr >= 15 and snr >= 15:
         confidence = min(confidence * 1.15, 1.0)  # Boost for excellent candidates
     elif clean_critical and spnr >= 10 and snr >= 10:
-        confidence = min(confidence * 1.1, 1.0)   # Boost for good candidates
-    
+        confidence = min(confidence * 1.1, 1.0)  # Boost for good candidates
+
     return float(np.clip(confidence, 0.0, 1.0))
 
 
 def determine_disposition(
-    flags: List[str],
+    flags: list[str],
     confidence: float,
-    check_results: List[VettingCheckResult],
+    check_results: list[VettingCheckResult],
 ) -> str:
     """
     Determine final disposition based on flags and confidence.
-    
+
     Returns
     -------
     str
@@ -339,15 +349,24 @@ def determine_disposition(
     # MOMENTUM_DUMP_PROXIMITY and LOW_SPNR are advisory/warning flags
     hard_fp_flags = {"EB_SUSPECT", "V_SHAPED_TRANSIT"}
     advisory_flags = {"MOMENTUM_DUMP_PROXIMITY", "LOW_SPNR", "DURATION_ANOMALY"}
-    
+
     has_hard_fp = any(f in flags for f in hard_fp_flags)
-    has_advisory = any(f in flags for f in advisory_flags)
-    
+    any(f in flags for f in advisory_flags)
+
     # Count failed astrophysical critical checks
-    astrophysical_failures = sum(1 for c in check_results 
-                                if not c.passed and c.name in 
-                                {"odd_even_depth", "secondary_eclipse", "duration_period_consistency", "transit_shape_boxiness"})
-    
+    astrophysical_failures = sum(
+        1
+        for c in check_results
+        if not c.passed
+        and c.name
+        in {
+            "odd_even_depth",
+            "secondary_eclipse",
+            "duration_period_consistency",
+            "transit_shape_boxiness",
+        }
+    )
+
     if has_hard_fp:
         if confidence < 0.3:
             return "FALSE_POSITIVE"
@@ -378,12 +397,12 @@ def vet_candidate(
     duration: float,
     depth_ppm: float,
     snr: float,
-    stellar_radius_rsun: Optional[float] = None,
-    stellar_density_gcc: Optional[float] = None,
+    stellar_radius_rsun: float | None = None,
+    stellar_density_gcc: float | None = None,
 ) -> VettingReport:
     """
     Complete vetting pipeline for a single candidate.
-    
+
     Parameters
     ----------
     tic_id : str
@@ -408,14 +427,14 @@ def vet_candidate(
         Stellar radius for physical consistency
     stellar_density_gcc : float, optional
         Stellar density [g/cm^3] for physical duration prediction
-        
+
     Returns
     -------
     VettingReport
         Complete vetting report
     """
     logger.info("Running vetting checks for %s (sector %s)", tic_id, sector)
-    
+
     check_results = run_all_checks(
         time=time,
         flux=flux,
@@ -427,7 +446,7 @@ def vet_candidate(
         stellar_radius_rsun=stellar_radius_rsun,
         stellar_density_gcc=stellar_density_gcc,
     )
-    
+
     report = VettingReport.from_checks(
         tic_id=tic_id,
         sector=sector,
@@ -438,10 +457,13 @@ def vet_candidate(
         snr=snr,
         check_results=check_results,
     )
-    
+
     logger.info(
         "Vetting complete for %s: disposition=%s, confidence=%.3f, flags=%s",
-        tic_id, report.disposition, report.confidence_score, report.vetting_flags
+        tic_id,
+        report.disposition,
+        report.confidence_score,
+        report.vetting_flags,
     )
-    
+
     return report

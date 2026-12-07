@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 import numpy as np
 
@@ -35,15 +34,16 @@ __all__ = [
 # Data containers
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class BLSResult:
-    period_d: float            # best-fit period [days]
-    depth_ppm: float           # transit depth [ppm, negative = dip]
-    duration_d: float          # best-fit duration [days]
-    t0_bjd: float              # mid-transit time [BJD]
-    snr: float                 # signal-to-noise of the box
-    in_transit_frac: float     # fraction of cadences in transit
-    chi2: float                # chi^2 of the box model
+    period_d: float  # best-fit period [days]
+    depth_ppm: float  # transit depth [ppm, negative = dip]
+    duration_d: float  # best-fit duration [days]
+    t0_bjd: float  # mid-transit time [BJD]
+    snr: float  # signal-to-noise of the box
+    in_transit_frac: float  # fraction of cadences in transit
+    chi2: float  # chi^2 of the box model
     # periodogram arrays
     periods: np.ndarray = field(repr=False, default=None)
     powers: np.ndarray = field(repr=False, default=None)
@@ -52,29 +52,30 @@ class BLSResult:
 
 @dataclass
 class AnomalyEvent:
-    t_start: float             # BJD
-    t_end: float               # BJD
-    t_mid: float               # BJD
+    t_start: float  # BJD
+    t_end: float  # BJD
+    t_mid: float  # BJD
     duration_d: float
-    depth_ppm: float           # negative for dips, positive for flares
-    kind: str                  # 'dip' | 'flare' | 'mixed'
+    depth_ppm: float  # negative for dips, positive for flares
+    kind: str  # 'dip' | 'flare' | 'mixed'
     min_zscore: float
     n_points: int
 
 
 @dataclass
 class DetectionReport:
-    bls_best: Optional[BLSResult]
-    bls_top: List[BLSResult]
+    bls_best: BLSResult | None
+    bls_top: list[BLSResult]
     zscore: np.ndarray
     iforest_scores: np.ndarray
     iforest_flags: np.ndarray
-    events: List[AnomalyEvent]
+    events: list[AnomalyEvent]
 
 
 # --------------------------------------------------------------------------
 # Engine 1: Box Least Squares
 # --------------------------------------------------------------------------
+
 
 def run_bls(
     time: np.ndarray,
@@ -82,9 +83,9 @@ def run_bls(
     period_min_d: float = 0.5,
     period_max_d: float = 10.0,
     period_step_d: float = 0.001,
-    durations_d: Optional[np.ndarray] = None,
+    durations_d: np.ndarray | None = None,
     top_n: int = 5,
-) -> List[BLSResult]:
+) -> list[BLSResult]:
     """Hand-rolled numpy BLS (Kovacs+2002 power statistic).
 
     For each trial period the time series is phase-folded; for each trial
@@ -107,7 +108,7 @@ def run_bls(
     median = np.median(flux)
     mad = np.median(np.abs(flux - median)) * 1.4826
     sigma = max(mad, 1e-8)
-    y = flux - median                      # baseline-shifted
+    y = flux - median  # baseline-shifted
 
     best_power = np.zeros(periods.size)
     best_depth = np.zeros(periods.size)
@@ -116,12 +117,12 @@ def run_bls(
     best_frac = np.zeros(periods.size)
     best_chi2 = np.zeros(periods.size)
 
-    for k, P in enumerate(periods):
-        phase = ((time - time[0]) % P) / P
+    for k, p in enumerate(periods):
+        phase = ((time - time[0]) % p) / p
         max_pow = -np.inf
         max_idx = -1
         for di, dur in enumerate(durations_d):
-            wfrac = dur / P
+            wfrac = dur / p
             if wfrac >= 0.5:
                 continue
             in_mask = phase < wfrac
@@ -139,7 +140,7 @@ def run_bls(
                 max_idx = di
 
         if max_idx >= 0 and np.isfinite(max_pow):
-            wfrac = durations_d[max_idx] / P
+            wfrac = durations_d[max_idx] / p
             in_mask = phase < wfrac
             mean_in = y[in_mask].mean()
             mean_out = y[~in_mask].mean()
@@ -153,10 +154,10 @@ def run_bls(
             # chi^2 reduction of the box model vs a flat line (in units of sigma)
             best_chi2[k] = (n_in * n_out / n) * ((mean_out - mean_in) / sigma) ** 2
             mid_phase = float(np.median(phase[in_mask]))
-            best_t0[k] = time[0] + mid_phase * P
+            best_t0[k] = time[0] + mid_phase * p
 
     order = np.argsort(-best_power)
-    results: List[BLSResult] = []
+    results: list[BLSResult] = []
     seen = 0
     for k in order:
         if best_power[k] <= 0 or not np.isfinite(best_power[k]):
@@ -183,6 +184,7 @@ def run_bls(
 # --------------------------------------------------------------------------
 # Engine 2: Unsupervised anomaly detection
 # --------------------------------------------------------------------------
+
 
 def sliding_zscore(flux: np.ndarray, window: int = 25) -> np.ndarray:
     """Robust rolling Z-score: (flux - rolling_median) / rolling_MAD.
@@ -218,9 +220,9 @@ def run_isolation_forest(
     """
     from sklearn.ensemble import IsolationForest
 
-    X = np.column_stack([flux - np.median(flux), zscore])
-    X = np.nan_to_num(X, nan=0.0, posinf=20.0, neginf=-20.0)
-    if X.shape[0] < 50:
+    x = np.column_stack([flux - np.median(flux), zscore])
+    x = np.nan_to_num(x, nan=0.0, posinf=20.0, neginf=-20.0)
+    if x.shape[0] < 50:
         # too few points for a meaningful forest; fall back to z-threshold only
         scores = -np.abs(zscore)
         flags = np.abs(zscore) > 4.0
@@ -233,8 +235,8 @@ def run_isolation_forest(
         random_state=random_state,
         n_jobs=-1,
     )
-    iso.fit(X)
-    scores = iso.decision_function(X)
+    iso.fit(x)
+    scores = iso.decision_function(x)
     # combine with robust z-gate: an anomaly must be either a strong forest
     # outlier OR a deep robust-z dip/bump (dips dominate astrophysical events)
     threshold = float(np.percentile(scores, 100 * contamination))
@@ -248,14 +250,14 @@ def cluster_anomalies(
     zscore: np.ndarray,
     flags: np.ndarray,
     max_gap: int = 3,
-) -> List[AnomalyEvent]:
+) -> list[AnomalyEvent]:
     """Group contiguous flagged indices (allowing small gaps) into events."""
-    events: List[AnomalyEvent] = []
+    events: list[AnomalyEvent] = []
     idx = np.flatnonzero(flags)
     if idx.size == 0:
         return events
 
-    groups: List[np.ndarray] = []
+    groups: list[np.ndarray] = []
     current = [idx[0]]
     for i in idx[1:]:
         if i - current[-1] <= max_gap + 1:
@@ -284,7 +286,9 @@ def cluster_anomalies(
                 t_start=float(time[g[0]]),
                 t_end=float(time[g[-1]]),
                 t_mid=t_mid,
-                duration_d=float(time[g[-1]] - time[g[0]] + (time[1] - time[0]) if time.size > 1 else 0.0),
+                duration_d=float(
+                    time[g[-1]] - time[g[0]] + (time[1] - time[0]) if time.size > 1 else 0.0
+                ),
                 depth_ppm=depth * 1e6,
                 kind=kind,
                 min_zscore=float(np.min(zscore[g])),
@@ -298,6 +302,7 @@ def cluster_anomalies(
 # --------------------------------------------------------------------------
 # Dual-engine driver
 # --------------------------------------------------------------------------
+
 
 def run_dual_detector(
     data,
@@ -313,7 +318,8 @@ def run_dual_detector(
 
     logger.info("Engine 1: BLS periodogram over [%.2f, %.2f] d ...", period_min_d, period_max_d)
     bls_top = run_bls(
-        t, f,
+        t,
+        f,
         period_min_d=period_min_d,
         period_max_d=period_max_d,
         period_step_d=period_step_d,
@@ -323,7 +329,11 @@ def run_dual_detector(
     if bls_best is not None:
         logger.info(
             "BLS best: P=%.4f d, depth=%.1f ppm, dur=%.3f d, t0=%.4f, SNR=%.1f",
-            bls_best.period_d, bls_best.depth_ppm, bls_best.duration_d, bls_best.t0_bjd, bls_best.snr,
+            bls_best.period_d,
+            bls_best.depth_ppm,
+            bls_best.duration_d,
+            bls_best.t0_bjd,
+            bls_best.snr,
         )
     else:
         logger.warning("BLS found no positive peaks.")

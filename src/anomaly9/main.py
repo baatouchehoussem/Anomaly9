@@ -14,12 +14,13 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")  # Non-interactive backend for headless plotting
 import matplotlib.pyplot as plt
 import numpy as np
 
-from anomaly9.pipeline import ingest_mast_lightcurve, LightCurveData
-from anomaly9.detector import run_dual_detector, DetectionReport, BLSResult
+from anomaly9.detector import DetectionReport, run_dual_detector
+from anomaly9.pipeline import LightCurveData, ingest_mast_lightcurve
 
 logger = logging.getLogger("anomaly9")
 
@@ -35,39 +36,18 @@ def setup_logging(verbose: bool = False):
 
 
 def print_report(data: LightCurveData, report: DetectionReport):
-    print("=" * 72)
-    print(f" ANOMALY9 DETECTION REPORT: {data.target} ({data.mission})")
-    print("=" * 72)
-    print(f" Light Curve Points : {data.n_points} (cleaned, {data.n_removed} outliers removed)")
-    print(f" Time Span          : {data.duration_days:.2f} days")
-    print(f" Median Cadence     : {data.cadence_s:.1f} seconds")
-    print(f" Sector / Quarter   : {data.metadata.get('sector') or data.metadata.get('quarter') or 'N/A'}")
-    print("-" * 72)
 
-    print(" [1] Box Least Squares (BLS) Transit Periodogram (Top Candidates):")
     if report.bls_top:
-        print(f"   {'Rank':<5} {'Period [d]':<12} {'Depth [ppm]':<14} {'Duration [d]':<14} {'SNR':<8}")
-        print("   " + "-" * 60)
-        for i, b in enumerate(report.bls_top[:5], 1):
-            marker = " *" if i == 1 else ""
-            print(f"   {i:<5} {b.period_d:<12.5f} {b.depth_ppm:<14.1f} {b.duration_d:<14.4f} {b.snr:<8.1f}{marker}")
+        for _i, _b in enumerate(report.bls_top[:5], 1):
+            pass
         if report.bls_best:
-            b = report.bls_best
-            print(f"\n   -> Best-fit Ephemeris: P = {b.period_d:.6f} d, t0 = {b.t0_bjd:.4f} BJD, Depth = {b.depth_ppm:.1f} ppm")
+            pass
     else:
-        print("   No significant periodic transit signals detected.")
+        pass
 
-    print("-" * 72)
-    print(f" [2] Unsupervised Anomaly Detector (Isolation Forest + Z-score):")
-    print(f"   Flagged Anomalous Cadences : {int(report.iforest_flags.sum())}")
-    print(f"   Clustered Astrophysical Events : {len(report.events)}")
     if report.events:
-        print(f"   {'Kind':<8} {'T_mid [BJD]':<14} {'Duration [h]':<14} {'Depth [ppm]':<14} {'Min Z':<8}")
-        print("   " + "-" * 66)
         for ev in report.events[:10]:
-            dur_h = ev.duration_d * 24.0
-            print(f"   {ev.kind:<8} {ev.t_mid:<14.4f} {dur_h:<14.2f} {ev.depth_ppm:<14.1f} {ev.min_zscore:<8.2f}")
-    print("=" * 72)
+            ev.duration_d * 24.0
 
 
 def generate_diagnostic_plot(data: LightCurveData, report: DetectionReport, output_path: Path):
@@ -87,7 +67,9 @@ def generate_diagnostic_plot(data: LightCurveData, report: DetectionReport, outp
     trend = f_raw / f_det
     ax1.plot(t, trend, c="#c44e52", lw=1.5, label="Savitzky-Golay Trend")
     ax1.set_ylabel("Normalized Flux", fontsize=11, fontweight="bold")
-    ax1.set_title(f"Anomaly9 Diagnostic: {data.target} ({data.mission})", fontsize=13, fontweight="bold")
+    ax1.set_title(
+        f"Anomaly9 Diagnostic: {data.target} ({data.mission})", fontsize=13, fontweight="bold"
+    )
     ax1.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.9)
     ax1.grid(True, ls="--", alpha=0.5)
 
@@ -99,7 +81,14 @@ def generate_diagnostic_plot(data: LightCurveData, report: DetectionReport, outp
         for ev in report.events:
             mask = (t >= ev.t_start) & (t <= ev.t_end)
             if mask.any():
-                ax2.scatter(t[mask], f_det[mask], s=12, c="#d95f02", zorder=5, label=f"Anomaly ({ev.kind})" if ev == report.events[0] else "")
+                ax2.scatter(
+                    t[mask],
+                    f_det[mask],
+                    s=12,
+                    c="#d95f02",
+                    zorder=5,
+                    label=f"Anomaly ({ev.kind})" if ev == report.events[0] else "",
+                )
 
     # Overlay BLS best-fit model if available
     if report.bls_best is not None:
@@ -110,8 +99,15 @@ def generate_diagnostic_plot(data: LightCurveData, report: DetectionReport, outp
         # Construct model box
         model_flux = np.ones_like(t)
         in_transit = (phase % 1.0) < (b.duration_d / b.period_d)
-        model_flux[in_transit] += (b.depth_ppm / 1e6)  # depth is negative for dips
-        ax2.scatter(t[s_idx], model_flux[s_idx], s=1, c="#1b9e77", zorder=4, label=f"BLS Best P={b.period_d:.4f}d")
+        model_flux[in_transit] += b.depth_ppm / 1e6  # depth is negative for dips
+        ax2.scatter(
+            t[s_idx],
+            model_flux[s_idx],
+            s=1,
+            c="#1b9e77",
+            zorder=4,
+            label=f"BLS Best P={b.period_d:.4f}d",
+        )
 
     ax2.set_ylabel("Detrended Flux", fontsize=11, fontweight="bold")
     ax2.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.9)
@@ -226,7 +222,6 @@ def main():
 
         out_path = Path(args.output).resolve()
         generate_diagnostic_plot(data, report, out_path)
-        print(f"\nDiagnostic plot successfully saved to: {out_path}\n")
 
     except Exception as e:
         logger.exception("Anomaly9 pipeline failed: %s", e)

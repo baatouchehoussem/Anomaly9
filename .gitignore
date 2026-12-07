@@ -24,6 +24,11 @@ ENV/
 .coverage
 htmlcov/
 
+# Local SQLite databases
+*.db
+*.db-wal
+*.db-shm
+
 # Distribution / packaging
 dist/
 build/

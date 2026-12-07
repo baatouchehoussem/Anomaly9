@@ -9,17 +9,22 @@ transit-shaped features while removing stellar & instrumental noise.
 from __future__ import annotations
 
 import logging
-from anomaly9.catalog import enrich_with_catalogs
 import time as time_mod
 import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import TYPE_CHECKING
 
+import astroquery.mast
 import numpy as np
 import requests
-import astroquery.mast
+from astroquery.mast import Observations
+
+from anomaly9.catalog import enrich_with_catalogs
+
+if TYPE_CHECKING:
+    from anomaly9.vetting import VettingReport
 
 # Optional imports for config and storage
 try:
@@ -37,7 +42,6 @@ astroquery.mast.Conf.timeout = 300
 
 # Enable AWS S3 cloud dataset streaming so FITS files stream reliably
 # from NASA's MAST AWS backend instead of dropping mid-download over HTTP.
-from astroquery.mast import Observations
 try:
     Observations.enable_cloud_dataset()
 except Exception as _cloud_exc:  # pragma: no cover - boto3/credentials may be absent
@@ -50,7 +54,9 @@ logger = logging.getLogger("anomaly9.pipeline")
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
-    from lightkurve import search_lightcurve, LightCurveCollection, read as lk_read
+    from lightkurve import LightCurveCollection, search_lightcurve
+    from lightkurve import read as lk_read
+
     try:
         from lightkurve.exceptions import LightkurveError
     except ImportError:
@@ -67,16 +73,16 @@ MOMENTUM_DUMP_WINDOW_DAYS = 0.05  # 50 minutes window around dump
 def mask_momentum_dumps(
     time: np.ndarray,
     flux: np.ndarray,
-    flux_err: Optional[np.ndarray] = None,
+    flux_err: np.ndarray | None = None,
     dump_interval: float = MOMENTUM_DUMP_INTERVAL_DAYS,
     dump_window: float = MOMENTUM_DUMP_WINDOW_DAYS,
 ) -> tuple:
     """
     Mask TESS momentum dump cadence windows to remove thruster firing artifacts.
-    
+
     TESS performs momentum dumps at regular intervals (~2.5 days). These create
     systematic flux discontinuities that can mimic or obscure transits.
-    
+
     Parameters
     ----------
     time : np.ndarray
@@ -89,7 +95,7 @@ def mask_momentum_dumps(
         Interval between momentum dumps [days]
     dump_window : float
         Half-width of masking window around each dump [days]
-        
+
     Returns
     -------
     tuple
@@ -97,45 +103,45 @@ def mask_momentum_dumps(
     """
     if len(time) == 0:
         return time, flux, flux_err, 0
-    
+
     # Find time of first dump (align to observation start)
     t0 = time[0]
     # Mask windows around each dump
     dump_times = np.arange(t0, time[-1], dump_interval)
-    
+
     mask = np.ones(len(time), dtype=bool)
     for dump_t in dump_times:
         dump_mask = np.abs(time - dump_t) <= dump_window
         mask &= ~dump_mask
-    
+
     n_masked = int((~mask).sum())
     if n_masked > 0:
         logger.debug("Masked %d cadences in momentum dump windows", n_masked)
-    
+
     masked_time = time[mask]
     masked_flux = flux[mask]
     masked_err = flux_err[mask] if flux_err is not None else None
-    
+
     return masked_time, masked_flux, masked_err, n_masked
 
 
 def stitch_lightcurves(
-    lc_list: List,
+    lc_list: list,
     max_sectors: int = 6,
-) -> "LightCurveCollection":
+) -> LightCurveCollection:
     """
     Stitch multiple light curves from different sectors into a single continuous light curve.
-    
+
     Each sector is detrended individually before stitching to preserve transit shapes
     while removing sector-specific systematics.
-    
+
     Parameters
     ----------
     lc_list : List
         List of light curve objects from different sectors
     max_sectors : int
         Maximum number of sectors to stitch (default 6 for performance)
-        
+
     Returns
     -------
     LightCurve
@@ -143,48 +149,49 @@ def stitch_lightcurves(
     """
     if not lc_list:
         raise ValueError("No light curves to stitch")
-    
+
     if len(lc_list) == 1:
         return lc_list[0]
-    
+
     # Limit number of sectors for performance
     if len(lc_list) > max_sectors:
         logger.info("Limiting to first %d sectors (of %d available)", max_sectors, len(lc_list))
         lc_list = lc_list[:max_sectors]
-    
+
     # Stitch using lightkurve's built-in stitch method
     # This handles time alignment and flux normalization
     lc_collection = LightCurveCollection(lc_list)
     stitched = lc_collection.stitch()
-    
-    logger.info("Stitched %d sectors into single light curve (%d points)", 
-                len(lc_list), len(stitched.time))
+
+    logger.info(
+        "Stitched %d sectors into single light curve (%d points)", len(lc_list), len(stitched.time)
+    )
     return stitched
 
 
 def ingest_mast_lightcurve_multi_sector(
     target: str,
     mission: str = "TESS",
-    sectors: Optional[List[int]] = None,
+    sectors: list[int] | None = None,
     max_sectors: int = 6,
     quality: str = "cleaned",
-    quarter: Optional[int] = None,
+    quarter: int | None = None,
     cadence_min: int = 180,
     window_savgol: int = 120,
     poly_order: int = 3,
     sigma_clip: float = 6.0,
     mask_momentum: bool = True,
-    fits_file: Optional[str] = None,
+    fits_file: str | None = None,
     enable_gaia: bool = True,
     enable_tic: bool = True,
     enable_exofop: bool = True,
-    config: Optional[Anomaly9Config] = None,
-    db: Optional[CandidateDB] = None,
+    config: Anomaly9Config | None = None,
+    db: CandidateDB | None = None,
     run_id: str = "",
 ) -> LightCurveData:
     """
     Multi-sector ingestion pipeline: downloads, detrends, and stitches all available sectors.
-    
+
     Steps:
       1. Search MAST for all available sectors for the target
       2. Download each sector's FITS light curve
@@ -192,7 +199,7 @@ def ingest_mast_lightcurve_multi_sector(
       4. Stitch sectors into a single continuous light curve
       5. Apply momentum dump masking (optional)
       6. Enrich with external catalogs (TIC, Gaia, ExoFOP) (optional)
-      
+
     Parameters
     ----------
     target : str
@@ -225,7 +232,7 @@ def ingest_mast_lightcurve_multi_sector(
         Enable TIC v9 catalog query (default True)
     enable_exofop : bool
         Enable ExoFOP-TESS disposition query (default True)
-        
+
     Returns
     -------
     LightCurveData
@@ -241,55 +248,68 @@ def ingest_mast_lightcurve_multi_sector(
             enable_tic = config.catalog.enable_tic
         if enable_exofop is True:
             enable_exofop = config.catalog.enable_exofop
-    
+
     if fits_file is not None:
         return ingest_mast_lightcurve(
-            target=target, mission=mission, quality=quality, sector=None,
-            quarter=quarter, cadence_min=cadence_min, window_savgol=window_savgol,
-            poly_order=poly_order, sigma_clip=sigma_clip, fits_file=fits_file,
-            enable_gaia=enable_gaia, enable_tic=enable_tic, enable_exofop=enable_exofop,
+            target=target,
+            mission=mission,
+            quality=quality,
+            sector=None,
+            quarter=quarter,
+            cadence_min=cadence_min,
+            window_savgol=window_savgol,
+            poly_order=poly_order,
+            sigma_clip=sigma_clip,
+            fits_file=fits_file,
+            enable_gaia=enable_gaia,
+            enable_tic=enable_tic,
+            enable_exofop=enable_exofop,
         )
-    
+
     # Search for all available sectors
     candidates = search_mast(target, mission)
-    
+
     if sectors is not None:
         candidates = [c for c in candidates if c.get("sector") in [str(s) for s in sectors]]
         if not candidates:
             raise LookupError(f"Requested sectors {sectors} not available for {target!r}.")
-    
+
     if not candidates:
         raise LookupError(f"No light curves found in MAST for target {target!r}.")
-    
+
     # Sort by cadence (prefer 2-min)
-    candidates.sort(key=lambda c: (c.get("cadence_min") or 1e9))
-    
+    candidates.sort(key=lambda c: c.get("cadence_min") or 1e9)
+
     # Limit number of sectors
     if len(candidates) > max_sectors:
         logger.info("Limiting to %d sectors (of %d available)", max_sectors, len(candidates))
         candidates = candidates[:max_sectors]
-    
+
     logger.info("Downloading %d sector(s) for %s", len(candidates), target)
-    
+
     mission_lower = mission.lower()
     author = "SPOC" if mission_lower == "tess" else "Kepler"
-    
+
     lc_list = []
     cache_dir = Path("data/cache")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    
+
     for chosen in candidates:
         sector_str = chosen.get("sector", "")
         logger.info("Processing sector %s", sector_str)
-        
+
         # Re-locate the exact search row
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
-                lc_search = search_lightcurve(target, mission=mission_lower, author=author, limit=50, cloud_only=True)
+                lc_search = search_lightcurve(
+                    target, mission=mission_lower, author=author, limit=50, cloud_only=True
+                )
             except TypeError:
-                lc_search = search_lightcurve(target, mission=mission_lower, author=author, limit=50)
-        
+                lc_search = search_lightcurve(
+                    target, mission=mission_lower, author=author, limit=50
+                )
+
         lc_obj = None
         for i in range(len(lc_search)):
             lc = lc_search[i]
@@ -298,7 +318,7 @@ def ingest_mast_lightcurve_multi_sector(
                 break
         if lc_obj is None:
             lc_obj = lc_search[0]
-        
+
         # Download FITS
         data_uri = None
         try:
@@ -315,19 +335,19 @@ def ingest_mast_lightcurve_multi_sector(
                         break
         except Exception:
             pass
-        
+
         if not data_uri:
             data_uri = chosen.get("download_url") or getattr(lc_obj, "download_url", None)
-        
+
         if not data_uri:
             logger.warning("Cannot determine FITS download URI for sector %s", sector_str)
             continue
-            
+
         if data_uri.startswith("http"):
             url = data_uri
         else:
             url = f"https://mast.stsci.edu/api/v0.1/Download/file?uri={data_uri}"
-        
+
         # Download with retries
         local_path = None
         for attempt in range(1, 4):
@@ -350,41 +370,47 @@ def ingest_mast_lightcurve_multi_sector(
                     logger.error("Failed to download sector %s after 3 attempts", sector_str)
                     continue
                 time_mod.sleep(2 * attempt)
-        
+
         if lc is None:
             continue
-            
+
         if isinstance(lc, LightCurveCollection):
             lc = lc[0]
-        
+
         lc_list.append(lc)
-    
+
     if not lc_list:
         raise RuntimeError(f"Failed to download any sectors for {target!r}")
-    
+
     # Stitch sectors
     stitched_lc = stitch_lightcurves(lc_list, max_sectors=max_sectors)
-    
+
     # Extract arrays
     time = np.asarray(stitched_lc.time.value, dtype=np.float64)
     flux = np.asarray(stitched_lc.flux.value, dtype=np.float64)
     with np.errstate(invalid="ignore", divide="ignore"):
-        flux_err = np.asarray(stitched_lc.flux_err.value, dtype=np.float64) if stitched_lc.flux_err is not None else None
-    
+        flux_err = (
+            np.asarray(stitched_lc.flux_err.value, dtype=np.float64)
+            if stitched_lc.flux_err is not None
+            else None
+        )
+
     # Apply momentum dump masking
     if mask_momentum and mission_lower == "tess":
         time, flux, flux_err, n_masked = mask_momentum_dumps(time, flux, flux_err)
         logger.info("Masked %d momentum dump cadences", n_masked)
-    
+
     # Clean
     cleaned_time, cleaned_flux, cleaned_err, n_removed = clean_lightcurve(
         time, flux, flux_err, lc=stitched_lc, sigma_clip=sigma_clip
     )
     logger.info("Cleaning removed %d / %d points.", n_removed, time.size)
-    
+
     # Detrend
-    flux_norm = detrend_lightcurve(cleaned_time, cleaned_flux, window_savgol=window_savgol, poly_order=poly_order)
-    
+    flux_norm = detrend_lightcurve(
+        cleaned_time, cleaned_flux, window_savgol=window_savgol, poly_order=poly_order
+    )
+
     # Collect metadata from all sectors
     sector_strs = [str(getattr(lc, "sector", "")) for lc in lc_list]
     metadata = {
@@ -398,7 +424,7 @@ def ingest_mast_lightcurve_multi_sector(
         "t0_bjd": str(getattr(stitched_lc, "t0_bjd", "")),
         "period": str(getattr(stitched_lc, "period", "")),
     }
-    
+
     cadence_s = float(np.median(np.diff(cleaned_time))) * 86400.0 if cleaned_time.size > 1 else 60.0
     lc_data = LightCurveData(
         target=target,
@@ -411,11 +437,14 @@ def ingest_mast_lightcurve_multi_sector(
         n_removed=int(n_removed),
         metadata=metadata,
     )
-    
+
     # Enrich with external catalogs (TIC, Gaia, ExoFOP)
-    enrich_with_catalogs(lc_data, enable_gaia=enable_gaia, enable_tic=enable_tic, enable_exofop=enable_exofop)
-    
+    enrich_with_catalogs(
+        lc_data, enable_gaia=enable_gaia, enable_tic=enable_tic, enable_exofop=enable_exofop
+    )
+
     return lc_data
+
 
 __all__ = [
     "LightCurveData",
@@ -437,20 +466,21 @@ __all__ = [
 # Batch Pipeline with Config & Database Integration
 # --------------------------------------------------------------------------
 
+
 def run_batch_pipeline(
-    tic_ids: List[str],
+    tic_ids: list[str],
     config: Anomaly9Config,
     db: CandidateDB,
     run_id: str,
     skip_existing: bool = False,
     max_workers: int = 1,
     rate_limit: float = 1.0,
-    output_dir: Optional[Path] = None,
-    diagnostics_dir: Optional[Path] = None,
-) -> List[VettingReport]:
+    output_dir: Path | None = None,
+    diagnostics_dir: Path | None = None,
+) -> list[VettingReport]:
     """
     Run the full pipeline on multiple targets with config and database integration.
-    
+
     Parameters
     ----------
     tic_ids : List[str]
@@ -471,25 +501,24 @@ def run_batch_pipeline(
         Output directory for results.
     diagnostics_dir : Path, optional
         Directory for diagnostic plots.
-    
+
     Returns
     -------
     List[VettingReport]
         List of vetting reports for successfully processed targets.
     """
+    from anomaly9.catalog import get_stellar_density, get_stellar_radius, is_known_fp
     from anomaly9.detector import run_dual_detector
     from anomaly9.vetting import vet_candidate
-    from anomaly9.catalog import get_stellar_density, get_stellar_radius, is_known_fp
-    from anomaly9.vetting import VettingReport
-    
+
     if output_dir is None:
         output_dir = Path(config.output.output_dir)
     if diagnostics_dir is None:
         diagnostics_dir = Path(config.output.diagnostics_dir)
-    
+
     output_dir.mkdir(parents=True, exist_ok=True)
     diagnostics_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Filter out already processed targets if requested
     if skip_existing:
         filtered_ids = []
@@ -498,25 +527,37 @@ def run_batch_pipeline(
             if existing is None:
                 filtered_ids.append(tic_id)
             else:
-                logger.info("Skipping %s: already in database (disposition: %s)", tic_id, existing.get("disposition"))
+                logger.info(
+                    "Skipping %s: already in database (disposition: %s)",
+                    tic_id,
+                    existing.get("disposition"),
+                )
         tic_ids = filtered_ids
         logger.info("After --skip-existing filter: %d targets remaining", len(tic_ids))
-    
+
     if not tic_ids:
         logger.info("No targets to process")
         return []
-    
+
     # Log pipeline configuration
-    logger.info("Pipeline config: period_min=%.2f, period_max=%.2f, period_step=%.4f",
-                config.detector.period_min, config.detector.period_max, config.detector.period_step)
-    logger.info("Catalog matching: Gaia=%s, TIC=%s, ExoFOP=%s",
-                config.catalog.enable_gaia, config.catalog.enable_tic, config.catalog.enable_exofop)
-    
-    def process_target(tic_id: str) -> Optional[VettingReport]:
+    logger.info(
+        "Pipeline config: period_min=%.2f, period_max=%.2f, period_step=%.4f",
+        config.detector.period_min,
+        config.detector.period_max,
+        config.detector.period_step,
+    )
+    logger.info(
+        "Catalog matching: Gaia=%s, TIC=%s, ExoFOP=%s",
+        config.catalog.enable_gaia,
+        config.catalog.enable_tic,
+        config.catalog.enable_exofop,
+    )
+
+    def process_target(tic_id: str) -> VettingReport | None:
         """Process a single target through the full pipeline."""
         try:
             logger.info("Processing %s", tic_id)
-            
+
             # Ingest light curve
             lc_data = ingest_mast_lightcurve_multi_sector(
                 target=tic_id,
@@ -529,12 +570,12 @@ def run_batch_pipeline(
                 enable_tic=config.catalog.enable_tic,
                 enable_exofop=config.catalog.enable_exofop,
             )
-            
+
             # Skip known false positives if configured
             if is_known_fp(lc_data):
                 logger.info("Skipping %s: known false positive per ExoFOP", tic_id)
                 return None
-            
+
             # Run dual detector
             report = run_dual_detector(
                 data=lc_data,
@@ -545,18 +586,18 @@ def run_batch_pipeline(
                 z_window=config.detector.z_window,
                 bls_top_n=config.detector.bls_top_n,
             )
-            
+
             if report.bls_best is None:
                 logger.warning("No BLS detection for %s", tic_id)
                 return None
-            
+
             # Run vetting on best BLS candidate
             bls = report.bls_best
             sector_str = str(lc_data.metadata.get("sector", "unknown"))
-            
+
             stellar_density = get_stellar_density(lc_data)
             stellar_radius = get_stellar_radius(lc_data)
-            
+
             vetting_report = vet_candidate(
                 tic_id=tic_id,
                 sector=sector_str,
@@ -570,18 +611,18 @@ def run_batch_pipeline(
                 stellar_radius_rsun=stellar_radius,
                 stellar_density_gcc=stellar_density,
             )
-            
+
             # Persist to database
             db.upsert_candidate(vetting_report, lc_data, run_id)
-            
+
             return vetting_report
-            
+
         except Exception as e:
             logger.exception("Failed to process %s: %s", tic_id, e)
             return None
-    
-    reports: List[VettingReport] = []
-    
+
+    reports: list[VettingReport] = []
+
     if max_workers == 1:
         for tic_id in tic_ids:
             report = process_target(tic_id)
@@ -598,7 +639,7 @@ def run_batch_pipeline(
                         reports.append(report)
                 except Exception as e:
                     logger.exception("Worker error for %s: %s", tic_id, e)
-    
+
     return reports
 
 
@@ -621,7 +662,9 @@ def _download_fits_chunked(url: str, cache_dir: Path, max_attempts: int = 3) -> 
 
     for attempt in range(1, max_attempts + 1):
         try:
-            with requests.get(url, headers=headers, stream=True, timeout=astroquery.mast.Conf.timeout) as r:
+            with requests.get(
+                url, headers=headers, stream=True, timeout=astroquery.mast.Conf.timeout
+            ) as r:
                 r.raise_for_status()
                 mode = "ab" if existing_size > 0 else "wb"
                 with open(local_path, mode) as f:
@@ -649,10 +692,10 @@ class LightCurveData:
 
     target: str
     mission: str
-    time: np.ndarray          # BJD (TDB) or Kepler mission time
+    time: np.ndarray  # BJD (TDB) or Kepler mission time
     raw_flux: np.ndarray
-    flux: np.ndarray          # detrended (normalized) flux
-    flux_err: Optional[np.ndarray] = None
+    flux: np.ndarray  # detrended (normalized) flux
+    flux_err: np.ndarray | None = None
     cadence_s: float = 60.0
     duration_days: float = 0.0
     n_points: int = 0
@@ -670,7 +713,8 @@ class LightCurveData:
 # MAST search & download
 # --------------------------------------------------------------------------
 
-def search_mast(target: str, mission: str = "TESS") -> List[dict]:
+
+def search_mast(target: str, mission: str = "TESS") -> list[dict]:
     """Query NASA MAST (via lightkurve) for available light curves.
 
     Parameters
@@ -691,7 +735,9 @@ def search_mast(target: str, mission: str = "TESS") -> List[dict]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
-            lc_search = search_lightcurve(target, mission=mission, author=author, limit=50, cloud_only=True)
+            lc_search = search_lightcurve(
+                target, mission=mission, author=author, limit=50, cloud_only=True
+            )
         except TypeError:
             lc_search = search_lightcurve(target, mission=mission, author=author, limit=50)
 
@@ -737,18 +783,18 @@ def ingest_mast_lightcurve(
     target: str,
     mission: str = "TESS",
     quality: str = "cleaned",
-    sector: Optional[int] = None,
-    quarter: Optional[int] = None,
+    sector: int | None = None,
+    quarter: int | None = None,
     cadence_min: int = 180,
     window_savgol: int = 120,
     poly_order: int = 3,
     sigma_clip: float = 6.0,
-    fits_file: Optional[str] = None,
+    fits_file: str | None = None,
     enable_gaia: bool = True,
     enable_tic: bool = True,
     enable_exofop: bool = True,
-    config: Optional[Anomaly9Config] = None,
-    db: Optional[CandidateDB] = None,
+    config: Anomaly9Config | None = None,
+    db: CandidateDB | None = None,
     run_id: str = "",
 ) -> LightCurveData:
     """Full Phase-1 ingestion pipeline.
@@ -762,7 +808,7 @@ def ingest_mast_lightcurve(
          points; sigma-clip gross outliers.
       4. Normalize and detrend with a Savitzky-Golay filter.
       5. Enrich with external catalogs (TIC, Gaia, ExoFOP) (optional).
-      
+
     Parameters
     ----------
     target : str
@@ -806,7 +852,7 @@ def ingest_mast_lightcurve(
             enable_tic = config.catalog.enable_tic
         if enable_exofop is True:
             enable_exofop = config.catalog.enable_exofop
-    
+
     if fits_file is not None:
         lc = lk_read(fits_file)
     else:
@@ -814,14 +860,20 @@ def ingest_mast_lightcurve(
 
         # Pick the shortest sector (small FITS download, fast iteration).
         if sector is not None:
-            candidates = [c for c in candidates if c.get("sector") == sector or c.get("quarter") == sector]
+            candidates = [
+                c for c in candidates if c.get("sector") == sector or c.get("quarter") == sector
+            ]
             if not candidates:
-                raise LookupError(f"Requested sector/quarter {sector} not available for {target!r}.")
-        candidates.sort(key=lambda c: (c.get("cadence_min") or 1e9))
+                raise LookupError(
+                    f"Requested sector/quarter {sector} not available for {target!r}."
+                )
+        candidates.sort(key=lambda c: c.get("cadence_min") or 1e9)
         chosen = candidates[0]
         logger.info(
             "Selected: sector=%s quarter=%s (~%s min) url=%s",
-            chosen.get("sector"), chosen.get("quarter"), chosen.get("cadence_min"),
+            chosen.get("sector"),
+            chosen.get("quarter"),
+            chosen.get("cadence_min"),
             (chosen.get("download_url") or "")[:80],
         )
 
@@ -833,14 +885,20 @@ def ingest_mast_lightcurve(
 
         # Pick the shortest sector (small FITS download, fast iteration).
         if sector is not None:
-            candidates = [c for c in candidates if c.get("sector") == sector or c.get("quarter") == sector]
+            candidates = [
+                c for c in candidates if c.get("sector") == sector or c.get("quarter") == sector
+            ]
             if not candidates:
-                raise LookupError(f"Requested sector/quarter {sector} not available for {target!r}.")
-        candidates.sort(key=lambda c: (c.get("cadence_min") or 1e9))
+                raise LookupError(
+                    f"Requested sector/quarter {sector} not available for {target!r}."
+                )
+        candidates.sort(key=lambda c: c.get("cadence_min") or 1e9)
         chosen = candidates[0]
         logger.info(
             "Selected: sector=%s quarter=%s (~%s min) url=%s",
-            chosen.get("sector"), chosen.get("quarter"), chosen.get("cadence_min"),
+            chosen.get("sector"),
+            chosen.get("quarter"),
+            chosen.get("cadence_min"),
             (chosen.get("download_url") or "")[:80],
         )
 
@@ -849,12 +907,18 @@ def ingest_mast_lightcurve(
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
-                lc_search = search_lightcurve(target, mission=mission_lower, author=author, limit=50, cloud_only=True)
+                lc_search = search_lightcurve(
+                    target, mission=mission_lower, author=author, limit=50, cloud_only=True
+                )
             except TypeError:
-                lc_search = search_lightcurve(target, mission=mission_lower, author=author, limit=50)
+                lc_search = search_lightcurve(
+                    target, mission=mission_lower, author=author, limit=50
+                )
             if lc_search is None or len(lc_search) == 0:
                 try:
-                    lc_search = search_lightcurve(target, mission=mission_lower, limit=50, cloud_only=True)
+                    lc_search = search_lightcurve(
+                        target, mission=mission_lower, limit=50, cloud_only=True
+                    )
                 except TypeError:
                     lc_search = search_lightcurve(target, mission=mission_lower, limit=50)
 
@@ -875,7 +939,9 @@ def ingest_mast_lightcurve(
         # Resolve the FITS data URI: check table columns in exact order (dataURL, then dataURI),
         # with fallback to Observations.get_product_list if neither is present.
         data_uri = None
-        row_idx = i if 'i' in locals() and lc_search.table is not None and i < len(lc_search.table) else 0
+        row_idx = (
+            i if "i" in locals() and lc_search.table is not None and i < len(lc_search.table) else 0
+        )
         try:
             if lc_search.table is not None and len(lc_search.table) > row_idx:
                 row = lc_search.table[row_idx]
@@ -893,10 +959,16 @@ def ingest_mast_lightcurve(
 
         if not data_uri:
             try:
-                sub_table = lc_search.table[row_idx:row_idx+1] if lc_search.table is not None else None
+                sub_table = (
+                    lc_search.table[row_idx : row_idx + 1] if lc_search.table is not None else None
+                )
                 if sub_table is not None and len(sub_table) > 0:
                     products = Observations.get_product_list(sub_table)
-                    if products is not None and len(products) > 0 and "dataURI" in products.colnames:
+                    if (
+                        products is not None
+                        and len(products) > 0
+                        and "dataURI" in products.colnames
+                    ):
                         p_uri = products[0]["dataURI"]
                         if p_uri:
                             data_uri = str(p_uri)
@@ -915,7 +987,11 @@ def ingest_mast_lightcurve(
         lc = None
         for attempt in range(1, 4):
             try:
-                logger.info("Chunked download of FITS light curve (attempt %d/3) to %s ...", attempt, cache_dir)
+                logger.info(
+                    "Chunked download of FITS light curve (attempt %d/3) to %s ...",
+                    attempt,
+                    cache_dir,
+                )
                 local_path = _download_fits_chunked(url, cache_dir, max_attempts=1)
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -943,7 +1019,9 @@ def ingest_mast_lightcurve(
     time = np.asarray(lc.time.value, dtype=np.float64)
     flux = np.asarray(lc.flux.value, dtype=np.float64)
     with np.errstate(invalid="ignore", divide="ignore"):
-        flux_err = np.asarray(lc.flux_err.value, dtype=np.float64) if lc.flux_err is not None else None
+        flux_err = (
+            np.asarray(lc.flux_err.value, dtype=np.float64) if lc.flux_err is not None else None
+        )
 
     metadata = {
         "target_name": str(getattr(lc, "target_name", target)),
@@ -958,7 +1036,9 @@ def ingest_mast_lightcurve(
     }
     logger.info(
         "Downloaded %d points; duration %.2f d; metadata: sector=%s",
-        time.size, (time[-1] - time[0]) if time.size else 0.0, metadata["sector"],
+        time.size,
+        (time[-1] - time[0]) if time.size else 0.0,
+        metadata["sector"],
     )
 
     cleaned_time, cleaned_flux, cleaned_err, n_removed = clean_lightcurve(
@@ -966,7 +1046,9 @@ def ingest_mast_lightcurve(
     )
     logger.info("Cleaning removed %d / %d points.", n_removed, time.size)
 
-    flux_norm = detrend_lightcurve(cleaned_time, cleaned_flux, window_savgol=window_savgol, poly_order=poly_order)
+    flux_norm = detrend_lightcurve(
+        cleaned_time, cleaned_flux, window_savgol=window_savgol, poly_order=poly_order
+    )
 
     cadence_s = float(np.median(np.diff(cleaned_time))) * 86400.0 if cleaned_time.size > 1 else 60.0
     lc_data = LightCurveData(
@@ -980,10 +1062,12 @@ def ingest_mast_lightcurve(
         n_removed=int(n_removed),
         metadata=metadata,
     )
-    
+
     # Enrich with external catalogs (TIC, Gaia, ExoFOP)
-    enrich_with_catalogs(lc_data, enable_gaia=enable_gaia, enable_tic=enable_tic, enable_exofop=enable_exofop)
-    
+    enrich_with_catalogs(
+        lc_data, enable_gaia=enable_gaia, enable_tic=enable_tic, enable_exofop=enable_exofop
+    )
+
     return lc_data
 
 
@@ -991,10 +1075,11 @@ def ingest_mast_lightcurve(
 # Cleaning
 # --------------------------------------------------------------------------
 
+
 def clean_lightcurve(
     time: np.ndarray,
     flux: np.ndarray,
-    flux_err: Optional[np.ndarray] = None,
+    flux_err: np.ndarray | None = None,
     lc=None,
     sigma_clip: float = 6.0,
 ) -> tuple:
@@ -1033,6 +1118,7 @@ def clean_lightcurve(
 # --------------------------------------------------------------------------
 # Detrending
 # --------------------------------------------------------------------------
+
 
 def detrend_lightcurve(
     time: np.ndarray,
@@ -1074,7 +1160,9 @@ def detrend_lightcurve(
     detrended = detrended / np.median(detrended)
     logger.debug(
         "Savitzky-Golay detrend: window=%d points (%.2f d), order=%d",
-        win, win * cadence_d, order,
+        win,
+        win * cadence_d,
+        order,
     )
     return detrended
 
@@ -1082,14 +1170,14 @@ def detrend_lightcurve(
 def normalize_target_id(target: str, mission: str = "TESS") -> str:
     """
     Normalize a target identifier for MAST queries.
-    
+
     Parameters
     ----------
     target : str
         Target identifier (e.g., "307210830", "tic307210830", "TIC 307210830")
     mission : str
         Mission name ("TESS" or "Kepler")
-        
+
     Returns
     -------
     str
@@ -1097,12 +1185,12 @@ def normalize_target_id(target: str, mission: str = "TESS") -> str:
     """
     if target is None:
         return target
-    
+
     # Strip Unicode BOM first, then whitespace
     cleaned = target.lstrip("\ufeff").strip()
-    
+
     mission_upper = mission.upper()
-    
+
     if mission_upper == "TESS":
         # Check if it's already in TIC format (case-insensitive)
         if cleaned.upper().startswith("TIC"):
@@ -1127,7 +1215,7 @@ def normalize_target_id(target: str, mission: str = "TESS") -> str:
             num_part = cleaned[3:].strip()
             if num_part.isdigit():
                 return f"TIC {num_part}"
-    
+
     elif mission_upper == "KEPLER":
         # Check if it's already in KIC format (case-insensitive)
         if cleaned.upper().startswith("KIC"):
@@ -1149,7 +1237,7 @@ def normalize_target_id(target: str, mission: str = "TESS") -> str:
             num_part = cleaned[3:].strip()
             if num_part.isdigit():
                 return f"KIC {num_part}"
-    
+
     # Return as-is if no normalization rule applies
     return cleaned
 
@@ -1157,14 +1245,14 @@ def normalize_target_id(target: str, mission: str = "TESS") -> str:
 def sanitize_filename(text: str) -> str:
     """
     Sanitize a string for use in filenames.
-    
+
     Replaces spaces and special characters with underscores.
-    
+
     Parameters
     ----------
     text : str
         Input string
-        
+
     Returns
     -------
     str
@@ -1174,5 +1262,6 @@ def sanitize_filename(text: str) -> str:
     sanitized = text.replace(" ", "_")
     # Remove any characters that aren't ASCII alphanumeric, underscore, hyphen, or dot
     import re
-    sanitized = re.sub(r'[^A-Za-z0-9_\-\.]', '', sanitized)
+
+    sanitized = re.sub(r"[^A-Za-z0-9_\-\.]", "", sanitized)
     return sanitized

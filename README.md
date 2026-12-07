@@ -1,5 +1,9 @@
 # Anomaly9
 
+[![CI](https://github.com/baatouchehoussem/Anomaly9/actions/workflows/ci.yml/badge.svg)](https://github.com/baatouchehoussem/Anomaly9/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 **Production-grade TESS transit detection and astrophysical vetting pipeline.**
 
 Anomaly9 ingests multi-sector TESS light curves, detects transit candidates with a dual-engine approach (BLS periodogram + Isolation Forest anomaly scoring), and applies six research-grade vetting checks with physical stellar priors from Gaia DR3 / TIC v9. Results persist to SQLite (WAL mode) and export to CSV/JSON for downstream analysis.
