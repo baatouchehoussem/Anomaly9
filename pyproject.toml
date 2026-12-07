@@ -7,7 +7,7 @@ name = "anomaly9"
 version = "0.2.0"
 description = "NASA MAST Data Ingestion, Detrending, Dual Detection Engine & Astrophysical Vetting Pipeline"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.11"
 dependencies = [
     "lightkurve>=2.4.0",
     "astropy>=5.0.0",
@@ -37,6 +37,6 @@ include = ["anomaly9*"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py38"
+target-version = "py311"
 select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "T20"]
 ignore = ["E501", "B008"]
